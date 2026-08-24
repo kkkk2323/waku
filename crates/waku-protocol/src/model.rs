@@ -25,6 +25,10 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
+    /// Providers offered by this downstream Pi-focused distribution.
+    pub const AVAILABLE: [Self; 1] = [Self::Pi];
+
+    /// Every provider retained for persisted-session and wire compatibility.
     pub const ALL: [Self; 11] = [
         Self::Amp,
         Self::Claude,
@@ -3924,6 +3928,11 @@ mod tests {
 
         session.status = SessionStatus::Idle;
         assert!(session.can_choose_model(ProviderKind::Codex));
+    }
+
+    #[test]
+    fn pi_is_the_only_available_provider() {
+        assert_eq!(ProviderKind::AVAILABLE, [ProviderKind::Pi]);
     }
 
     #[test]

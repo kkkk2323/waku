@@ -1918,6 +1918,18 @@ impl Waku {
         let mut state = store.load_or_fresh(cwd);
         let home_directory = crate::projectless::home_directory();
         state.apply_daemon_settings(daemon.settings());
+        state.last_provider = ProviderKind::Pi;
+        state
+            .disabled_providers
+            .retain(|provider| *provider != ProviderKind::Pi);
+        for session in state.sessions.iter_mut().filter(|session| !session.has_started()) {
+            session.provider = ProviderKind::Pi;
+            session.model = None;
+            session.reasoning_effort = None;
+            session.service_tier = None;
+            session.context_window = None;
+            session.agent_preset = None;
+        }
         if let Err(error) = daemon.update_settings(state.daemon_settings()) {
             eprintln!("could not normalize daemon settings after migration: {error:#}");
         }
@@ -2152,7 +2164,7 @@ impl Waku {
             .into_iter()
             .map(ComposerAttachment::from)
             .collect();
-        let probes = ProviderKind::ALL
+        let probes = ProviderKind::AVAILABLE
             .into_iter()
             .map(|provider| ProviderProbe {
                 provider,

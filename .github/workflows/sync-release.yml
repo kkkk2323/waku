@@ -1,8 +1,8 @@
 name: Sync release
 
 on:
-  release:
-    types: [published]
+  # This downstream publishes directly to GitHub Releases. Keep the upstream
+  # R2 mirror available only for an explicitly configured manual run.
   workflow_dispatch:
     inputs:
       tag:

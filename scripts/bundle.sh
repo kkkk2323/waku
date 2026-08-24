@@ -44,9 +44,9 @@ case "$profile" in
     icon_file="AppIconDev.icns"
     ;;
   release)
-    app_name="Waku"
-    helper_name="Waku Computer Use"
-    bundle_identifier="sh.waku"
+    app_name="Waku Pi"
+    helper_name="Waku Pi Computer Use"
+    bundle_identifier="sh.waku.pi"
     icon_file="AppIcon.icns"
     ;;
   *)
@@ -178,6 +178,12 @@ plutil -replace CFBundleDisplayName -string "$app_name" "$contents/Info.plist"
 plutil -replace CFBundleExecutable -string "$app_name" "$contents/Info.plist"
 plutil -replace CFBundleIdentifier -string "$bundle_identifier" "$contents/Info.plist"
 plutil -replace CFBundleName -string "$app_name" "$contents/Info.plist"
+package_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+plutil -replace CFBundleShortVersionString -string "$package_version" "$contents/Info.plist"
+if [ "$profile" = "release" ]; then
+  plutil -remove SUFeedURL "$contents/Info.plist"
+  plutil -remove SUPublicEDKey "$contents/Info.plist"
+fi
 cp -R "$cached_helper_bundle" "$helper_bundle"
 # Finder info and resource forks on copied resources make codesign reject the
 # bundle as "detritus"; strip extended attributes before signing.

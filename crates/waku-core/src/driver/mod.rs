@@ -201,6 +201,9 @@ pub(crate) fn start_local(
     options: DriverStartOptions,
     events: DriverEventSender,
 ) -> anyhow::Result<DriverHandle> {
+    if !ProviderKind::AVAILABLE.contains(&provider) {
+        anyhow::bail!("{} is not available in this build", provider.display_name());
+    }
     let inner: Arc<dyn DriverControl> = match provider {
         ProviderKind::Codex => Arc::new(codex::CodexDriver::start(options, events)?),
         ProviderKind::Pi => Arc::new(pi::PiDriver::start(pi::PiFlavor::Pi, options, events)?),
@@ -231,6 +234,30 @@ pub(crate) fn start_local(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_providers_are_rejected_before_launch() {
+        let (events, _received) = test_event_channel();
+        let result = start_local(
+            ProviderKind::Codex,
+            DriverStartOptions {
+                binary: PathBuf::from("codex"),
+                cwd: PathBuf::from("."),
+                mode: RuntimeMode::FullAccess,
+                interaction_mode: InteractionMode::Build,
+                model: None,
+                reasoning_effort: None,
+                service_tier: None,
+                context_window: None,
+                agent_preset: None,
+                computer_use_enabled: false,
+                provider_cursor: None,
+            },
+            events,
+        );
+
+        assert!(result.is_err());
+    }
 
     #[test]
     fn provider_events_coalesce_wakes_without_dropping_payloads() {

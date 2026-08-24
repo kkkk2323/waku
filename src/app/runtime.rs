@@ -1426,7 +1426,7 @@ impl Waku {
         }
         let providers = match scope {
             Some(provider) => vec![provider],
-            None => ProviderKind::ALL.to_vec(),
+            None => ProviderKind::AVAILABLE.to_vec(),
         };
         self.provider_detection_remaining = providers.len();
         let overrides = self.state.provider_binary_overrides.clone();

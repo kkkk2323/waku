@@ -256,7 +256,7 @@ impl Waku {
     pub(super) fn create_session_for(
         &mut self,
         project_id: Uuid,
-        provider: ProviderKind,
+        _provider: ProviderKind,
         cx: &mut Context<Self>,
     ) {
         if let Some(draft_id) = self
@@ -274,7 +274,7 @@ impl Waku {
         // a selected source task.
         let runtime_mode =
             new_task_runtime_mode(self.selected_session(), self.state.last_runtime_mode);
-        let mut session = self.state.new_session(project_id, provider);
+        let mut session = self.state.new_session(project_id, ProviderKind::Pi);
         session.runtime_mode = runtime_mode;
         let id = session.id;
         self.state.push_session(session);
@@ -910,6 +910,9 @@ impl Waku {
         model: String,
         cx: &mut Context<Self>,
     ) {
+        if provider != ProviderKind::Pi {
+            return;
+        }
         let Some((session_id, provider_changed)) = self
             .selected_session()
             .filter(|session| {

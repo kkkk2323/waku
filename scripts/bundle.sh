@@ -181,8 +181,10 @@ plutil -replace CFBundleName -string "$app_name" "$contents/Info.plist"
 package_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 plutil -replace CFBundleShortVersionString -string "$package_version" "$contents/Info.plist"
 if [ "$profile" = "release" ]; then
-  plutil -remove SUFeedURL "$contents/Info.plist"
-  plutil -remove SUPublicEDKey "$contents/Info.plist"
+  build_number=$(printf '%s' "$package_version" | awk -F '[-.]' '{ print ($1 * 1000000000) + ($2 * 1000000) + ($3 * 1000) + $5 }')
+  plutil -replace CFBundleVersion -string "$build_number" "$contents/Info.plist"
+  plutil -replace SUFeedURL -string "https://github.com/kkkk2323/waku/releases/latest/download/appcast.xml" "$contents/Info.plist"
+  plutil -replace SUPublicEDKey -string "rtODUTQy4dQLTckkMo0+LSZsucvaCP8eh8vZPd5IC30=" "$contents/Info.plist"
 fi
 cp -R "$cached_helper_bundle" "$helper_bundle"
 # Finder info and resource forks on copied resources make codesign reject the

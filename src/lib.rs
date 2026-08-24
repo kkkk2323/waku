@@ -215,14 +215,9 @@ pub fn run() {
             crate::theme::init(cx);
             crate::platform::init_reduce_motion(cx);
 
-            // Sparkle only runs from an upstream bundled release build (or
-            // when forced in development); this independently shipped Pi
-            // distribution must never replace itself with upstream Waku.
-            let updater = if APP_ID == "sh.waku.pi" {
-                None
-            } else {
-                crate::updater::Updater::init()
-            };
+            // Release bundles carry their own Sparkle feed and key. Debug
+            // builds still omit the updater unless explicitly forced.
+            let updater = crate::updater::Updater::init();
             let updater_available = updater.is_some();
             cx.set_global(crate::updater::UpdaterState(updater));
             cx.on_action(|_: &CheckForUpdates, cx| {

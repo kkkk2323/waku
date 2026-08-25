@@ -58,7 +58,7 @@ if [ "$profile" = "debug" ] && [ "$codesign_identity_from_environment" = "0" ] &
   mkdir -p "$(dirname "$debug_identity_cache")"
   printf '%s\n' "$codesign_identity" > "$debug_identity_cache"
 fi
-debug_adhoc_requirement="=designated => identifier \"$bundle_identifier\""
+adhoc_requirement="=designated => identifier \"$bundle_identifier\""
 if [ "${WAKU_SKIP_CARGO_BUILD:-0}" != "1" ]; then
   if [ "$profile" = "release" ]; then
     cargo build --release --package waku --bin waku --bin waku_js_repl --package waku-daemon --bin waku-daemon
@@ -202,16 +202,10 @@ if [ "$codesign_identity" = "-" ]; then
   if [ "$profile" = "release" ]; then
     codesign --force --identifier "$bundle_identifier.daemon" --sign - "$daemon_executable"
   fi
-  if [ "$profile" = "debug" ]; then
-    # An ordinary ad-hoc signature's designated requirement contains its
-    # changing code hash, so macOS TCC treats every rebuild as a different app
-    # and repeatedly asks for Files & Folders access. The development-only
-    # bundle id is a stable local identity even when no trusted Apple
-    # Development certificate is installed.
-    codesign --force --identifier "$bundle_identifier" --requirements "$debug_adhoc_requirement" --sign - "$bundle"
-  else
-    codesign --force --sign - "$bundle"
-  fi
+  # Keep a stable designated requirement across ad-hoc releases. Sparkle still
+  # authenticates archives with EdDSA, while this prevents the default
+  # per-build CDHash requirement from making every version a different app.
+  codesign --force --identifier "$bundle_identifier" --requirements "$adhoc_requirement" --sign - "$bundle"
 elif [ "$profile" = "release" ]; then
   codesign --force --options runtime --timestamp --sign "$codesign_identity" "$sparkle_framework/Versions/B/Autoupdate"
   codesign --force --options runtime --timestamp --sign "$codesign_identity" "$sparkle_framework/Versions/B/Updater.app"

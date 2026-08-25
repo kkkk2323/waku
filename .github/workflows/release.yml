@@ -87,6 +87,10 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Info.plist")" = "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast.xml"
           lipo -archs "$app/Contents/MacOS/Waku Pi" | grep -qx arm64
           codesign --verify --deep --strict --verbose=2 "$app"
+          if ! codesign -dv --verbose=4 "$app" 2>&1 | grep -q '^Authority='; then
+            requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
+            test "$requirement" = 'identifier "sh.waku.pi"'
+          fi
 
           ditto -c -k --sequesterRsrc --keepParent "$app" "dist/updates/$stem.zip"
           cat > "dist/updates/$stem.md" <<EOF

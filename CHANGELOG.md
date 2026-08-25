@@ -16,7 +16,11 @@ the original feature bullet instead of adding separate entries for them.
 
 ## [unreleased]
 
-- Answer Pi and Oh My Pi extension questions (select, confirm, input) in the question panel instead of silently cancelling them
+## [0.1.15-pi.3]
+
+- Add a built-in structured Ask User tool for Pi with multi-question batches, single and multi-select choices, option descriptions, confirmations, free-form and long-form answers, keyboard navigation, and cancellation
+- Load Ask User from the Waku Pi app bundle without requiring a separate Pi extension installation or changing the user's Pi settings
+- Keep standard Pi and Oh My Pi extension dialogs working in the native question panel
 
 ## [0.1.15]
 

@@ -16,6 +16,10 @@ the original feature bullet instead of adding separate entries for them.
 
 ## [unreleased]
 
+## [0.1.15-pi.4]
+
+- Restore reliable Sparkle updates for free ad-hoc distributions by keeping a stable application identity across releases; install this version manually once to migrate from earlier Waku Pi builds
+
 ## [0.1.15-pi.3]
 
 - Add a built-in structured Ask User tool for Pi with multi-question batches, single and multi-select choices, option descriptions, confirmations, free-form and long-form answers, keyboard navigation, and cancellation

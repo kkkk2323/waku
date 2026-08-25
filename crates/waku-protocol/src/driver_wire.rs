@@ -304,6 +304,7 @@ mod tests {
                     description: Some("Create a preview deployment".into()),
                 }],
                 multi_select: false,
+                long_form: false,
             }],
         })
         .unwrap();

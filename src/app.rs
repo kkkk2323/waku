@@ -1960,6 +1960,9 @@ impl Waku {
         let composer = cx.new(|cx| ComposerInput::new(window, cx).padding_x(px(14.0), cx));
         let user_input_answer = cx.new(|cx| {
             TextInput::new(window, cx)
+                .multi_line()
+                .submit_on_enter()
+                .auto_height()
                 .placeholder(tr!("user_input.other_placeholder"))
         });
         let command_palette_search = cx.new(|cx| {

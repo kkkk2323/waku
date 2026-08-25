@@ -17,6 +17,7 @@ use std::time::Duration;
 use anyhow::{Context as _, anyhow};
 use crossbeam_channel::{RecvTimeoutError, Sender, bounded, unbounded};
 use parking_lot::Mutex;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{activity, computer_use as computer_use_runtime};
@@ -36,6 +37,11 @@ const CLONE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Oh My Pi refuses to reassemble beyond this, so neither should Waku.
 const MAX_REASSEMBLED_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
+const WAKU_ASK_USER_MARKER: &str = "__waku_ask_user_v1__";
+// ponytail: one fixed ceiling keeps private dialog payloads cheap to parse;
+// raise it only when real question batches outgrow descriptions and text.
+const MAX_ASK_USER_PAYLOAD_BYTES: usize = 64 * 1024;
 
 /// Which dialect of the Pi RPC protocol a session speaks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -111,6 +117,13 @@ impl PiFlavor {
     /// Waku's computer-use bridge is a Pi extension written against Pi's
     /// extension API. Oh My Pi ships its own `/computer` instead.
     fn supports_waku_computer_use(self) -> bool {
+        matches!(self, Self::Pi)
+    }
+
+    /// Waku's bundled extensions are written and tested against Pi's
+    /// extension API. Oh My Pi kept the RPC transport, but its extension
+    /// loader compatibility is unproven, so they load for Pi only.
+    fn loads_waku_extensions(self) -> bool {
         matches!(self, Self::Pi)
     }
 
@@ -192,6 +205,8 @@ enum ExtensionAnswer {
     /// `select`, `input`, and `editor` resolve to the text the user picked or
     /// typed.
     Value,
+    /// The bundled Ask User extension resolves one versioned JSON answer batch.
+    Structured,
     /// `confirm` resolves to a boolean, but is rendered as two options. Pi
     /// only speaks the boolean, so the rendered "yes" label is remembered to
     /// recognize it on the way back.
@@ -238,6 +253,104 @@ impl ExtensionRequestQueue {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WakuAskUserPayload {
+    version: u8,
+    questions: Vec<WakuAskUserQuestion>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WakuAskUserQuestion {
+    id: String,
+    header: String,
+    question: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    options: Vec<UserInputOption>,
+}
+
+fn bounded_text(value: &str, max: usize) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty() && value.chars().count() <= max).then(|| value.to_owned())
+}
+
+fn waku_ask_user_request(value: &Value) -> Option<PendingExtensionRequest> {
+    let raw = value.get("placeholder").and_then(Value::as_str)?;
+    if raw.len() > MAX_ASK_USER_PAYLOAD_BYTES {
+        return None;
+    }
+    let payload: WakuAskUserPayload = serde_json::from_str(raw).ok()?;
+    if payload.version != 1 || !(1..=8).contains(&payload.questions.len()) {
+        return None;
+    }
+
+    let mut ids = std::collections::HashSet::new();
+    let mut questions = Vec::with_capacity(payload.questions.len());
+    for question in payload.questions {
+        let question_id = bounded_text(&question.id, 100)?;
+        if !ids.insert(question_id.clone()) {
+            return None;
+        }
+        let header = bounded_text(&question.header, 200)?;
+        let text = bounded_text(&question.question, 4_000)?;
+        let (multi_select, options) = match question.kind.as_str() {
+            "single" | "multi" => {
+                if question.options.is_empty() || question.options.len() > 50 {
+                    return None;
+                }
+                let mut seen = std::collections::HashSet::new();
+                let options = question
+                    .options
+                    .into_iter()
+                    .map(|option| {
+                        let label = bounded_text(&option.label, 200)?;
+                        if !seen.insert(label.clone()) {
+                            return None;
+                        }
+                        let description = match option.description {
+                            Some(description) => Some(bounded_text(&description, 1_000)?),
+                            None => None,
+                        };
+                        Some(UserInputOption { label, description })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                (question.kind == "multi", options)
+            }
+            "confirm" => (
+                false,
+                vec![
+                    UserInputOption {
+                        label: tr!("user_input.yes"),
+                        description: None,
+                    },
+                    UserInputOption {
+                        label: tr!("user_input.no"),
+                        description: None,
+                    },
+                ],
+            ),
+            "text" | "editor" => (false, Vec::new()),
+            _ => return None,
+        };
+        questions.push(UserInputQuestion {
+            id: question_id,
+            header,
+            question: text,
+            options,
+            multi_select,
+            long_form: question.kind == "editor",
+        });
+    }
+
+    Some(PendingExtensionRequest {
+        questions,
+        answer: ExtensionAnswer::Structured,
+    })
+}
+
 /// Maps an `extension_ui_request` frame onto Waku's question model. The four
 /// dialog methods (`select`/`confirm`/`input`/`editor`) become one question
 /// each; `notify`, `setStatus`, `setWidget`, and friends are fire-and-forget
@@ -255,6 +368,9 @@ fn extension_ui_request(value: &Value) -> Option<(String, PendingExtensionReques
             .to_owned()
     };
     let title = field("title");
+    if method == "input" && title == WAKU_ASK_USER_MARKER {
+        return Some((id.clone(), waku_ask_user_request(value)?));
+    }
     let (question, options, answer) = match method {
         "select" => {
             let options: Vec<UserInputOption> = value
@@ -333,6 +449,7 @@ fn extension_ui_request(value: &Value) -> Option<(String, PendingExtensionReques
                 question,
                 options,
                 multi_select: false,
+                long_form: method == "editor",
             }],
             answer,
         },
@@ -352,6 +469,25 @@ fn extension_ui_response_frame(
         .and_then(|answer| answer.answers.first())
         .filter(|text| !text.trim().is_empty());
     match (&request.answer, answer) {
+        (ExtensionAnswer::Structured, _) if answers.is_empty() => {
+            json!({"type": "extension_ui_response", "id": request_id, "cancelled": true})
+        }
+        (ExtensionAnswer::Structured, _) => {
+            let encoded_answers = request
+                .questions
+                .iter()
+                .map(|question| {
+                    let answers = answers
+                        .iter()
+                        .find(|answer| answer.question_id == question.id)
+                        .map(|answer| answer.answers.clone())
+                        .unwrap_or_default();
+                    json!({"questionId": question.id, "answers": answers})
+                })
+                .collect::<Vec<_>>();
+            let value = json!({"version": 1, "answers": encoded_answers}).to_string();
+            json!({"type": "extension_ui_response", "id": request_id, "value": value})
+        }
         (ExtensionAnswer::Value, Some(text)) => {
             json!({"type": "extension_ui_response", "id": request_id, "value": text})
         }
@@ -371,11 +507,15 @@ pub struct PiDriver {
     computer_use: Option<computer_use_runtime::ComputerUseRuntime>,
 }
 
-fn configure_pi_computer_use_command(
+fn configure_pi_extensions(
     command: &mut std::process::Command,
-    config: Option<(&computer_use_runtime::ComputerUseConfig, &Path)>,
+    ask_user_extension: Option<&Path>,
+    computer_use: Option<(&computer_use_runtime::ComputerUseConfig, &Path)>,
 ) {
-    if let Some((config, extension)) = config {
+    if let Some(extension) = ask_user_extension {
+        command.arg("--extension").arg(extension);
+    }
+    if let Some((config, extension)) = computer_use {
         command
             .arg("--extension")
             .arg(extension)
@@ -395,6 +535,20 @@ impl PiDriver {
         flavor: PiFlavor,
         options: DriverStartOptions,
         events: DriverEventSender,
+    ) -> anyhow::Result<Self> {
+        Self::start_with_ask_user_extension(flavor, options, events, None, false)
+    }
+
+    /// Test-only entry point: the bundled Ask User extension normally resolves
+    /// from the app bundle, which a test binary is not inside of. The smoke
+    /// mode excludes discovered extensions and exposes a command that exercises
+    /// the bundled tool without a model call.
+    fn start_with_ask_user_extension(
+        flavor: PiFlavor,
+        options: DriverStartOptions,
+        events: DriverEventSender,
+        ask_user_extension: Option<PathBuf>,
+        ask_user_smoke: bool,
     ) -> anyhow::Result<Self> {
         let DriverStartOptions {
             binary,
@@ -445,13 +599,28 @@ impl PiDriver {
             .as_ref()
             .map(|_| crate::computer_use::pi_extension_path())
             .transpose()?;
+        let ask_user_extension = if flavor.loads_waku_extensions() {
+            Some(
+                ask_user_extension
+                    .map(Ok)
+                    .unwrap_or_else(crate::pi_extensions::ask_user_extension_path)?,
+            )
+        } else {
+            None
+        };
         let mut command = crate::command_env::command(&binary);
         command.args(["--mode", "rpc", flavor.full_access_arg()]);
         if flavor.skips_version_check_by_env() {
             command.env("PI_SKIP_VERSION_CHECK", "1");
         }
-        configure_pi_computer_use_command(
+        if ask_user_smoke {
+            command
+                .arg("--no-extensions")
+                .env("WAKU_ASK_USER_SMOKE", "1");
+        }
+        configure_pi_extensions(
             &mut command,
+            ask_user_extension.as_deref(),
             computer_use
                 .as_ref()
                 .zip(pi_extension.as_deref())
@@ -1876,8 +2045,11 @@ mod tests {
         };
         let mut command = std::process::Command::new("pi");
 
-        configure_pi_computer_use_command(
+        configure_pi_extensions(
             &mut command,
+            Some(Path::new(
+                "/Applications/Waku.app/Resources/pi-extensions/ask-user.ts",
+            )),
             Some((
                 &config,
                 Path::new("/Applications/Waku.app/Resources/computer-use/pi-extension.ts"),
@@ -1891,6 +2063,8 @@ mod tests {
         assert_eq!(
             arguments,
             [
+                "--extension",
+                "/Applications/Waku.app/Resources/pi-extensions/ask-user.ts",
                 "--extension",
                 "/Applications/Waku.app/Resources/computer-use/pi-extension.ts",
                 "--skill",
@@ -1916,6 +2090,37 @@ mod tests {
             environment.get("WAKU_COMPUTER_USE_PROCESS_DIRECTORY"),
             Some(&Some("/tmp/waku-computer-use/session".into()))
         );
+    }
+
+    /// The bundled Ask User extension loads for every Pi session; computer
+    /// use stays opt-in, and Oh My Pi gets neither.
+    #[test]
+    fn ask_user_loads_alone_and_oh_my_pi_loads_nothing() {
+        let mut command = std::process::Command::new("pi");
+        configure_pi_extensions(
+            &mut command,
+            Some(Path::new(
+                "/Applications/Waku.app/Resources/pi-extensions/ask-user.ts",
+            )),
+            None,
+        );
+        let arguments = command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            arguments,
+            [
+                "--extension",
+                "/Applications/Waku.app/Resources/pi-extensions/ask-user.ts",
+            ]
+        );
+
+        let mut command = std::process::Command::new("omp");
+        configure_pi_extensions(&mut command, None, None);
+        assert_eq!(command.get_args().count(), 0);
+        assert!(PiFlavor::Pi.loads_waku_extensions());
+        assert!(!PiFlavor::OhMyPi.loads_waku_extensions());
     }
 
     #[test]
@@ -2517,6 +2722,180 @@ mod tests {
     }
 
     #[test]
+    fn bundled_ask_user_dialog_surfaces_a_validated_question_batch() {
+        let payload = json!({
+            "version": 1,
+            "questions": [
+                {
+                    "id": "framework",
+                    "header": "Framework",
+                    "question": "Which UI stack?",
+                    "type": "single",
+                    "options": [
+                        {"label": "GPUI", "description": "Native and fast"},
+                        {"label": "Web"}
+                    ]
+                },
+                {
+                    "id": "features",
+                    "header": "Features",
+                    "question": "What should ship?",
+                    "type": "multi",
+                    "options": [{"label": "Keyboard"}, {"label": "Mouse"}]
+                },
+                {
+                    "id": "confirm",
+                    "header": "Confirm",
+                    "question": "Proceed?",
+                    "type": "confirm"
+                },
+                {
+                    "id": "notes",
+                    "header": "Notes",
+                    "question": "Anything else?",
+                    "type": "editor"
+                }
+            ]
+        });
+        let (id, request) = extension_ui_request(&json!({
+            "id": "dialog-1",
+            "method": "input",
+            "title": "__waku_ask_user_v1__",
+            "placeholder": payload.to_string()
+        }))
+        .expect("the bundled protocol should parse");
+
+        assert_eq!(id, "dialog-1");
+        assert_eq!(request.questions.len(), 4);
+        assert_eq!(request.questions[0].id, "framework");
+        assert_eq!(
+            request.questions[0].options[0].description.as_deref(),
+            Some("Native and fast")
+        );
+        assert!(request.questions[1].multi_select);
+        assert_eq!(request.questions[2].options.len(), 2);
+        assert!(request.questions[3].options.is_empty());
+        assert!(request.questions[3].long_form);
+    }
+
+    #[test]
+    fn bundled_ask_user_rejects_malformed_and_oversized_payloads() {
+        let dialog = |payload: String| {
+            json!({
+                "id": "dialog-1",
+                "method": "input",
+                "title": "__waku_ask_user_v1__",
+                "placeholder": payload
+            })
+        };
+        for payload in [
+            "not json".into(),
+            json!({"version": 2, "questions": []}).to_string(),
+            json!({
+                "version": 1,
+                "questions": [
+                    {"id": "same", "header": "One", "question": "One?", "type": "text"},
+                    {"id": "same", "header": "Two", "question": "Two?", "type": "text"}
+                ]
+            })
+            .to_string(),
+            "x".repeat(64 * 1024 + 1),
+        ] {
+            assert!(extension_ui_request(&dialog(payload)).is_none());
+        }
+    }
+
+    #[test]
+    fn cancelling_structured_ask_user_writes_pis_cancelled_response() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let stdin: SharedStdin = Arc::new(Mutex::new(Box::new(CapturedWrite(written.clone()))));
+        let (events, _event_rx) = crate::driver::test_event_channel();
+        let (commands, _command_rx) = unbounded();
+        let driver = PiDriver {
+            flavor: PiFlavor::Pi,
+            commands,
+            stdin,
+            events,
+            extension_requests: PendingExtensionRequests::default(),
+            computer_use: None,
+        };
+        let value = json!({
+            "id": "dialog-1",
+            "method": "input",
+            "title": "__waku_ask_user_v1__",
+            "placeholder": json!({
+                "version": 1,
+                "questions": [{
+                    "id": "choice",
+                    "header": "Choice",
+                    "question": "Pick one",
+                    "type": "single",
+                    "options": [{"label": "A"}, {"label": "B"}]
+                }]
+            }).to_string()
+        });
+        let (id, request) = extension_ui_request(&value).unwrap();
+        driver.extension_requests.lock().insert(id, request);
+
+        driver.respond_user_input("dialog-1".into(), Vec::new());
+
+        assert_eq!(
+            String::from_utf8(written.lock().clone()).unwrap(),
+            "{\"type\":\"extension_ui_response\",\"id\":\"dialog-1\",\"cancelled\":true}\n"
+        );
+    }
+
+    #[test]
+    fn bundled_ask_user_answers_are_encoded_in_question_order() {
+        let request = PendingExtensionRequest {
+            questions: vec![
+                UserInputQuestion {
+                    id: "first".into(),
+                    header: "First".into(),
+                    question: "First?".into(),
+                    options: Vec::new(),
+                    multi_select: false,
+                    long_form: false,
+                },
+                UserInputQuestion {
+                    id: "second".into(),
+                    header: "Second".into(),
+                    question: "Second?".into(),
+                    options: Vec::new(),
+                    multi_select: true,
+                    long_form: false,
+                },
+            ],
+            answer: ExtensionAnswer::Structured,
+        };
+        let frame = extension_ui_response_frame(
+            "dialog-1",
+            &request,
+            &[
+                UserInputAnswer {
+                    question_id: "second".into(),
+                    answers: vec!["B".into(), "C".into()],
+                },
+                UserInputAnswer {
+                    question_id: "first".into(),
+                    answers: vec!["A".into()],
+                },
+            ],
+        );
+        let value: Value = serde_json::from_str(frame["value"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "version": 1,
+                "answers": [
+                    {"questionId": "first", "answers": ["A"]},
+                    {"questionId": "second", "answers": ["B", "C"]}
+                ]
+            })
+        );
+    }
+
+    #[test]
     fn select_dialog_surfaces_as_a_structured_question() {
         let (pending, extension_requests, stdin, written, mut state) = harness();
         let (events, event_rx) = unbounded();
@@ -2777,32 +3156,25 @@ mod tests {
         assert_eq!(request_id, "ask-2");
     }
 
-    /// Drives an installed Pi through a full extension-dialog round trip: the
-    /// `select` raised by a project extension must surface as a structured
-    /// question, and the answer travels back as an `extension_ui_response` —
-    /// a malformed frame would poison the NDJSON stream and fail the turn.
-    /// Ignored by default: needs the CLI, credentials, and network access.
+    /// Drives an installed Pi through the exact bundled Ask User bridge. A
+    /// test-only command enabled inside `resources/pi-extensions/ask-user.ts`
+    /// raises the same private dialog as the bundled tool, verifies both that
+    /// `ask_user` is registered and that ordered answers round-trip intact.
+    /// Ignored by default because it needs an installed Pi.
     #[test]
-    #[ignore = "requires an installed, authenticated pi"]
-    fn extension_dialog_round_trips_against_the_real_rpc() {
+    #[ignore = "requires an installed pi"]
+    fn bundled_ask_user_round_trips_against_the_real_rpc() {
         let binary = crate::command_env::find_executable("pi").expect("pi is not installed");
-        let cwd = std::env::temp_dir().join(format!("waku-pi-dialog-smoke-{}", std::process::id()));
-        let extensions = cwd.join(".pi").join("extensions");
-        std::fs::create_dir_all(&extensions).unwrap();
-        // `before_agent_start` is awaited by the agent loop, so the dialog is
-        // guaranteed to block the turn until it is answered.
-        std::fs::write(
-            extensions.join("ask.ts"),
-            "export default function (pi: any) {\n\
-            \x20 pi.on(\"before_agent_start\", async (_event: any, ctx: any) => {\n\
-            \x20   await ctx.ui.select(\"Pick a letter\", [\"Alpha\", \"Beta\"]);\n\
-            \x20 });\n\
-            }\n",
-        )
-        .unwrap();
+        let cwd =
+            std::env::temp_dir().join(format!("waku-pi-ask-user-smoke-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let ask_user_extension = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../resources/pi-extensions/ask-user.ts")
+            .canonicalize()
+            .unwrap();
 
         let (events, event_rx) = crate::driver::test_event_channel();
-        let driver = PiDriver::start(
+        let driver = PiDriver::start_with_ask_user_extension(
             PiFlavor::Pi,
             DriverStartOptions {
                 binary,
@@ -2818,6 +3190,8 @@ mod tests {
                 provider_cursor: None,
             },
             events,
+            Some(ask_user_extension),
+            true,
         )
         .expect("the Pi RPC session should start");
 
@@ -2834,7 +3208,7 @@ mod tests {
         }
         assert!(connected, "Pi never reported its native session");
 
-        driver.prompt("Reply with exactly: OK.".into());
+        driver.prompt("/waku-ask-user-smoke".into());
         let mut question: Option<String> = None;
         let mut finished = false;
         while let Ok(event) = event_rx.recv_timeout(Duration::from_secs(180)) {
@@ -2842,34 +3216,49 @@ mod tests {
                 DriverEvent::UserInputRequested {
                     request_id,
                     questions,
-                } if question.is_none() => {
-                    let options: Vec<&str> = questions[0]
-                        .options
-                        .iter()
-                        .map(|option| option.label.as_str())
-                        .collect();
-                    assert_eq!(options, ["Alpha", "Beta"]);
+                } => {
+                    if questions.len() == 1 {
+                        assert_eq!(questions[0].question, "Passed");
+                        finished = true;
+                        break;
+                    }
+                    assert!(question.is_none(), "unexpected extra Ask User request");
+                    assert_eq!(questions.len(), 2);
+                    assert_eq!(questions[0].id, "choice");
+                    assert_eq!(questions[0].options[0].label, "Alpha");
+                    assert_eq!(questions[1].id, "notes");
                     driver.respond_user_input(
                         request_id.clone(),
-                        vec![UserInputAnswer {
-                            question_id: request_id.clone(),
-                            answers: vec!["Beta".into()],
-                        }],
+                        vec![
+                            UserInputAnswer {
+                                question_id: "choice".into(),
+                                answers: vec!["Beta".into()],
+                            },
+                            UserInputAnswer {
+                                question_id: "notes".into(),
+                                answers: vec!["Ship it".into()],
+                            },
+                        ],
                     );
                     question = Some(request_id);
                 }
                 DriverEvent::TurnFinished { success, .. } => {
                     assert!(success, "Pi should finish the answered turn");
-                    finished = true;
-                    break;
                 }
+                DriverEvent::ProcessExited if question.is_some() => break,
                 DriverEvent::Error(error) => panic!("Pi reported: {error}"),
                 _ => {}
             }
         }
 
-        assert!(question.is_some(), "Pi never raised the extension dialog");
-        assert!(finished, "Pi never settled the answered turn");
+        assert!(
+            question.is_some(),
+            "Pi never raised the bundled Ask User dialog"
+        );
+        assert!(
+            finished,
+            "the bundled extension did not accept the encoded answers"
+        );
         let _ = std::fs::remove_dir_all(&cwd);
     }
 }

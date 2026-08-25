@@ -323,7 +323,7 @@ both go into the cursor, and resume needs the **file path**, not just the id.
 | `tool_execution_start` / `_update` / `_end` | `RichActivity` |
 | `auto_retry_end` | clears or sets the failure flag |
 | `agent_settled` (Pi) / `agent_end` (Oh My Pi) | `TurnFinished`, then resets stream state |
-| `extension_ui_request` | dialog methods (`select`/`confirm`/`input`/`editor`) become `UserInputRequested`; answers go back as `extension_ui_response`. Concurrent dialogs queue behind the visible one, a settled turn forgets unanswered ones, and an unrepresentable dialog is cancelled so the extension never hangs. Fire-and-forget methods (`notify`, `setStatus`, …) stay ignored |
+| `extension_ui_request` | standard dialogs plus Waku Pi's bundled `ask_user` batch become `UserInputRequested`; answers go back as `extension_ui_response`. Concurrent dialogs queue behind the visible one, a settled turn forgets unanswered ones, and an unrepresentable dialog is cancelled so the extension never hangs. Fire-and-forget methods (`notify`, `setStatus`, …) stay ignored |
 
 **Access modes** — Build + Full access only, enforced at driver start rather
 than degraded silently: any other combination fails with "currently supports

@@ -5,6 +5,25 @@ wire facts, the design, and where each piece lives. Companion to
 [providers.md](providers.md); implementation in
 [crates/waku-core/src/driver/pi.rs](../crates/waku-core/src/driver/pi.rs).
 
+## Waku's bundled Ask User tool
+
+Waku Pi also ships `Contents/Resources/pi-extensions/ask-user.ts` and passes it
+with `--extension` to every Pi session. Users do not install or configure a
+package in `~/.pi`; the extension version is released with Waku Pi. The
+extension registers the `ask_user` model tool and sends one versioned private
+payload through an ordinary RPC `input` dialog. Waku recognizes only the
+`__waku_ask_user_v1__` title, validates the payload, and maps its 1–8 questions
+to the same native panel.
+
+The first shipped protocol supports single-select, multi-select, Yes/No,
+option descriptions, an Other/free-text answer, text, and long-form/editor
+questions. Both text modes reuse Waku's existing free-form answer control; v1
+does not support editor prefill. The panel collects the whole batch before
+Waku returns an ordered JSON answer to the extension. Standard third-party `select`/`confirm`/`input`/`editor`
+dialogs retain the behavior below. The bundled extension is loaded for Pi
+only; Oh My Pi's compatible RPC frames remain supported, but Waku does not
+assume its extension loader is compatible.
+
 ## Requirement
 
 Pi extensions (and Oh My Pi's, which kept the same surface) ask the user
@@ -137,17 +156,17 @@ to the driver; `cargo test -p waku-core --lib driver::pi` covers:
 - answers written as exact NDJSON frames (asserted byte-for-byte against a
   captured stdin), with the next queued dialog exposed from the same call.
 
-End-to-end, `extension_dialog_round_trips_against_the_real_rpc` is an
-ignored test that installs a project extension under a temp cwd's
-`.pi/extensions`, drives a real `pi` binary through a select dialog, answers
-it, and asserts the turn settles. Run it with:
+End-to-end, `bundled_ask_user_round_trips_against_the_real_rpc` is an
+ignored test that loads Waku's extension from `resources/pi-extensions`,
+disables discovered extensions for hermetic execution, drives a real `pi`
+binary through a two-question batch, answers it, and lets the extension validate the ordered response. Run it with:
 
 ```sh
-cargo test -p waku-core --lib driver::pi::tests::extension_dialog_round_trips -- --ignored
+cargo test -p waku-core --lib driver::pi::tests::bundled_ask_user_round_trips_against_the_real_rpc -- --ignored --nocapture
 ```
 
-It needs an installed, authenticated Pi with network access — the preflight
-finding above is exactly what this test caught.
+It needs an installed Pi. The smoke command itself does not call a model, so
+it uses no network or model credentials.
 
 ## Limitations and follow-ups
 

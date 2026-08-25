@@ -217,6 +217,37 @@ impl Waku {
             );
         }
 
+        let cancel_focus = self.transcript_control_focus(
+            format!("user-input-{request_id}-{question_index}-cancel"),
+            cx,
+        );
+        let cancel_button = div()
+            .id(SharedString::from(format!(
+                "user-input-{request_id}-{question_index}-cancel"
+            )))
+            .track_focus(&cancel_focus)
+            .tab_index(0)
+            .tab_stop(true)
+            .h(px(26.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .flex()
+            .items_center()
+            .cursor_default()
+            .text_size(sp(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_tertiary)
+            .focus_visible(|style| style.border_1().border_color(theme.accent))
+            .hover(|style| style.bg(theme.overlay).text_color(theme.text_secondary))
+            .active(|style| style.opacity(0.8))
+            .child(tr!("common.cancel"))
+            .on_click(cx.listener(|this, _, _, cx| this.cancel_user_input(cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space" | "escape") {
+                    this.cancel_user_input(cx);
+                    cx.stop_propagation();
+                }
+            }));
         let next_focus = self.transcript_control_focus(
             format!("user-input-{request_id}-{question_index}-continue"),
             cx,
@@ -332,6 +363,12 @@ impl Waku {
                 .tab_index(0)
                 .tab_group()
                 .tab_stop(false)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.cancel_user_input(cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(
                     div()
                         .flex()
@@ -364,7 +401,8 @@ impl Waku {
                         } else {
                             4.0
                         }))
-                        .h(px(34.0))
+                        .min_h(px(if question.long_form { 88.0 } else { 34.0 }))
+                        .max_h(px(if question.long_form { 180.0 } else { 88.0 }))
                         .px(px(10.0))
                         .rounded(px(8.0))
                         .border_1()
@@ -400,6 +438,7 @@ impl Waku {
                         .flex()
                         .items_center()
                         .children(back)
+                        .child(cancel_button)
                         .child(div().flex_1())
                         .child(continue_button),
                 ),

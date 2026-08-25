@@ -41,6 +41,7 @@ fn structured_user_input_preserves_question_order_and_custom_answer_precedence()
                 description: None,
             }],
             multi_select: false,
+            long_form: false,
         },
         UserInputQuestion {
             id: "notes".into(),
@@ -48,6 +49,7 @@ fn structured_user_input_preserves_question_order_and_custom_answer_precedence()
             question: "Anything else?".into(),
             options: Vec::new(),
             multi_select: false,
+            long_form: false,
         },
     ];
     let mut pending = PendingUserInput::new("request-1".into(), questions);

@@ -1601,6 +1601,7 @@ fn request_user_input(
                     .get("multiSelect")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                long_form: false,
             })
         })
         .collect::<Vec<_>>();

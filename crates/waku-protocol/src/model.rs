@@ -1992,6 +1992,8 @@ pub struct UserInputQuestion {
     pub options: Vec<UserInputOption>,
     #[serde(default)]
     pub multi_select: bool,
+    #[serde(default)]
+    pub long_form: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]

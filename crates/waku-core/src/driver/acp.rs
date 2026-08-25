@@ -1379,6 +1379,7 @@ fn cursor_user_input_questions(params: &Value) -> Vec<UserInputQuestion> {
                     .get("allowMultiple")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                long_form: false,
             })
         })
         .collect()
@@ -1466,6 +1467,7 @@ fn xai_user_input_questions(params: &Value) -> Vec<UserInputQuestion> {
                     .get("multiSelect")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                long_form: false,
             })
         })
         .collect()

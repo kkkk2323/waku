@@ -1044,6 +1044,7 @@ fn handle_question_request(
                     .get("multiSelect")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                long_form: false,
             })
         })
         .collect::<Vec<_>>();

@@ -300,6 +300,12 @@ const bundledPiComputerUseExtension = join(
   "computer-use",
   "pi-extension.ts",
 );
+const bundledPiAskUserExtension = join(
+  contentsDirectory,
+  "Resources",
+  "pi-extensions",
+  "ask-user.ts",
+);
 const bundledComputerUseHelper = join(
   contentsDirectory,
   "Helpers",
@@ -418,6 +424,7 @@ try {
     bundledJsReplExecutable,
     bundledComputerUseSkill,
     bundledPiComputerUseExtension,
+    bundledPiAskUserExtension,
     bundledComputerUseHelper,
     join(bundledSparkleFramework, "Sparkle"),
   ]) {
@@ -510,6 +517,12 @@ try {
       "Resources",
       "computer-use",
       "pi-extension.ts",
+    ),
+    join(
+      mountedContents,
+      "Resources",
+      "pi-extensions",
+      "ask-user.ts",
     ),
     mountedComputerUseHelper,
     join(mountedSparkleFramework, "Sparkle"),

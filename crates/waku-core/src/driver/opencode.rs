@@ -1104,6 +1104,7 @@ fn request_user_input(properties: &Value, events: &impl DriverEventSink) {
                     .get("multiple")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                long_form: false,
             })
         })
         .collect::<Vec<_>>();

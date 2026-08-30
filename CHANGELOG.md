@@ -16,6 +16,10 @@ the original feature bullet instead of adding separate entries for them.
 
 ## [unreleased]
 
+## [0.1.16-pi.1]
+
+- Rebase Waku Pi on upstream Waku 0.1.16: `/resume` support across providers, Linux in-app updates, task and thread ID copy actions, per-response footers, and sidebar and scrolling refinements
+
 ## 0.1.16
 
 - Import and continue conversations started in agent CLIs with `/resume` or the command palette across every provider, in both Waku and Waku Web

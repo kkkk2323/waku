@@ -41,6 +41,7 @@ impl Waku {
         {
             return;
         }
+        self.reveal_sidebar_session(session_id);
         let needs_hydration = self
             .state
             .sessions
@@ -814,6 +815,7 @@ impl Waku {
         self.expanded_turns.clear();
         self.expanded_changed_files.clear();
         self.transcript_control_focuses.borrow_mut().clear();
+        self.hovered_response_row = None;
         // Selection belongs to the session being left.
         self.transcript_selection.selection.borrow_mut().clear();
         self.transcript_selection.registry.borrow_mut().clear();

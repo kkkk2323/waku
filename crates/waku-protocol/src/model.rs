@@ -147,7 +147,8 @@ impl ProviderKind {
     pub fn supports_model_discovery(self) -> bool {
         matches!(
             self,
-            Self::Codex
+            Self::Claude
+                | Self::Codex
                 | Self::Cursor
                 | Self::DeepSeek
                 | Self::Fx
@@ -824,6 +825,38 @@ impl ThreadGoalStatus {
     }
 }
 
+/// A resumable conversation discovered in a provider CLI's own history.
+///
+/// This is deliberately lightweight: the command palette can list hundreds of
+/// native sessions without moving their transcripts over the daemon protocol.
+/// [`ProviderSessionHistory`] is fetched only after the user chooses one.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+pub struct ProviderSessionSummary {
+    pub cursor: ProviderResumeCursor,
+    pub title: String,
+    pub cwd: PathBuf,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+impl ProviderSessionSummary {
+    pub fn provider(&self) -> ProviderKind {
+        self.cursor.provider()
+    }
+}
+
+/// The displayable portion of a provider-native conversation imported into a
+/// Waku task. Provider history remains authoritative; unsupported native
+/// items such as private reasoning or provider-only control records are
+/// intentionally absent.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TS)]
+pub struct ProviderSessionHistory {
+    #[serde(default)]
+    pub messages: Vec<Message>,
+    #[serde(default)]
+    pub turns: Vec<AgentTurn>,
+}
+
 /// A provider-persisted objective the agent keeps pursuing across turns.
 /// Field names follow the Codex app-server payload so its `goal` objects
 /// deserialize directly.
@@ -1060,6 +1093,15 @@ impl AgentSession {
             || !self.turns.is_empty()
             || !self.messages.is_empty()
             || self.provider_cursor.is_some()
+    }
+
+    /// Identifier owned by the underlying agent CLI, once its native session
+    /// has been established.
+    pub fn provider_native_id(&self) -> Option<&str> {
+        self.provider_cursor
+            .as_ref()
+            .map(ProviderResumeCursor::native_id)
+            .filter(|id| !id.trim().is_empty())
     }
 
     pub fn display_title(&self) -> &str {
@@ -3974,7 +4016,7 @@ mod tests {
     #[test]
     fn only_dynamic_provider_catalogs_are_discovered() {
         assert!(!ProviderKind::Amp.supports_model_discovery());
-        assert!(!ProviderKind::Claude.supports_model_discovery());
+        assert!(ProviderKind::Claude.supports_model_discovery());
         assert!(ProviderKind::Codex.supports_model_discovery());
         assert!(ProviderKind::Cursor.supports_model_discovery());
         assert!(ProviderKind::DeepSeek.supports_model_discovery());
